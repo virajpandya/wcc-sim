@@ -62,6 +62,19 @@ data. The rest each cover one topic.
        with offset and position angle, flux-conserving resampling,
        ``WCCObservation`` (PSF, wings, halo), exposures, ``simulate_image``,
        the FITS header and COMP table, and several components.
+   * - :doc:`notebooks/13_slitless_grating`
+     - Slitless grating spectroscopy, explained from the grating equation:
+       orders and where each wavelength lands, the blue and red halves, the
+       transition zone at the split, a noise check against the exposure time
+       calculator, a full-frame field, and the header cards an extraction
+       needs. See :doc:`user_guide/grating`.
+   * - :doc:`notebooks/14_galaxy_field_hst_desi_wcc`
+     - A real 3' x 3' deep field (GOODS-North, next to the Hubble Deep
+       Field North) in HST and in the DESI imaging; a WCC frame simulated in
+       g, r and i from the HST pixels (route 1 of :mod:`wcc_sim.deepfields`)
+       with HST's exposure in each band; and the redshifts, masses, star
+       formation rates and DESI spectra of its galaxies. Downloads about
+       3 GB of survey data on first run (DESI spectra need ``sparclclient``).
 
 .. toctree::
    :maxdepth: 1
@@ -79,3 +92,5 @@ data. The rest each cover one topic.
    notebooks/10_plotting
    notebooks/11_galaxies_phangs
    notebooks/12_image_sources
+   notebooks/13_slitless_grating
+   notebooks/14_galaxy_field_hst_desi_wcc

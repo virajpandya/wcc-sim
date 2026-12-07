@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+- `wcc_sim.simulate_grating_field` (module `wcc_sim.grating`): full-frame slitless
+  grating images of a Gaia field on the IMX455 or the HWK4123, built on
+  `wcc_etc.grating` (under development there; the design is provisional). The blue
+  half (350-700 nm) is left of the split column and disperses along +x, the red half
+  (600-1100 nm) is right of it and disperses along +y. A star closer to the split
+  than the beam radius on the grating (620 px on the IMX455) gets both spectra, each
+  scaled by the fraction of its beam on that half; the sky rate changes across the
+  split the same way. One dispersed template per spectral type and half, scaled by
+  G. New header cards GRATING, GRSPLITX, GRBEAMR, GRDISP, GRORDERS, SKYBLUE, SKYRED
+  and CAT column `blue_fraction`. Needs wcc_etc >= 0.1.2.
+- Memory guard for image simulations (part of #57): before resampling,
+  `WCCObservation.memory_estimate()` estimates peak memory usage during
+  resampling and PSF convolution (depends on the PSF stamp size) conservatively.
+  For the resampling stage, memory usage depends on footprint on the detector,
+  the input image size, and the sub-grid (supersampling) factor k; the
+  conservative approx. requirements are 9 float64 per sub-pixel and 14 per input
+  pixel. For the PSF convolution, memory usage depends on footprint padded by
+  the stamp size. The `max_memory_gb` limit considers resampling and convolution
+  per component (plus already computed results). If the estimate is above
+  `max_memory_gb` (default 8 GB, on `WCCObservation` and `simulate_image`) a
+  `wcc_sim.MemoryLimitError` (subclass of `MemoryError`) with relevant
+  information is raised. Setting `max_memory_gb` to `None` turns the memory
+  check off.
+- New method `ExtendedComponent.memory_estimate()`: returns `None` by default
+  (component not checked against `max_memory_gb`) or an
+  `extended.MemoryEstimate`; subclasses may override it.
+  `SkyImageComponent` overrides it; the formula is in
+  `resample.resample_peak_bytes()`. `WCCObservation` adds
+  `render.render_peak_bytes()` for PSF convolution.
+- Validation of `max_memory_gb`; now raising `TypeError`/`ValueError` if not
+  `None` or a positive finite number.
+- `wcc_sim.deepfields`: mock WCC deep fields from real fields, by two routes.
+  `from_image` (route 1, preferred) turns the pixels of an HST image into an
+  `ImageComponent`, with the sky removed and the noise away from sources masked;
+  `hst_component(frame, field)` fetches the HST band closest to the WCC filter and
+  HST's exposure there. `from_catalog` (route 2) draws each source of a catalog as a
+  model profile; so far DESI Tractor sources as `SersicComponent`s. The data
+  modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by one HTTP byte-range
+  read (no mosaic download; `fetch_cutout` picks the survey), exposure times and the
+  3D-HST catalog; `desi` DESI imaging (Legacy Surveys) cutouts, the Tractor catalog
+  and DESI spectra (needs `sparclclient`). `images` puts HST, DESI and WCC images in
+  one unit (nanomaggies per arcsec^2) and makes colour and greyscale pictures.
+  Downloads are cached in `~/.cache/wcc_sim/deepfields` (`WCC_SIM_DEEPFIELDS_CACHE`).
+  `scripts/deepfield_mock.py --route image|sersic` runs either route; tutorial
+  notebook `14_galaxy_field_hst_desi_wcc` uses route 1 on a GOODS-North patch.
+
 ## 0.1.1 (2026-10-25)
 
 - `wcc_sim.GalSimComponent`: an extended source described by any

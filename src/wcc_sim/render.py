@@ -9,6 +9,11 @@ from wcc_etc.psfsim import saturation_mask_from_image_e
 from .detectors import saturation_level_e
 from .starflux import sky_and_dark_rates
 
+#: float64 alive at the peak of render_subgrid per detector pixel of the stamp-padded
+#: footprint (accumulated output, one phase result, oaconvolve blocks); measured
+#: maximum 11.9 at k = 1 for stamps of 33-1025 px.
+RENDER_FLOATS_PER_PADDED_PIXEL = 12
+
 
 def bin_oversampled(stamp_os, oversample):
     n = stamp_os.shape[0] // oversample
@@ -186,6 +191,23 @@ def render_subgrid(sub, psf_k, wing=None, blend=None):
     return Subgrid(out, sub.y0 - half, sub.x0 - half, 1, sub.total_in)
 
 
+def render_peak_bytes(box, k, stamp_npix):
+    """Estimated peak memory [bytes] while render_subgrid runs; 0 if box is None.
+
+    box : (y0, y1, x0, x1) footprint on the detector; ny, nx = its size [detector px]
+    k : sub-grid factor; the resampled sub-grid (n_sub values) is kept during rendering
+    stamp_npix : PSF stamp [px]; the rendered output covers the stamp-padded footprint
+        (n_padded detector px)
+    """
+    if box is None:
+        return 0
+    y0, y1, x0, x1 = box
+    ny, nx = y1 - y0, x1 - x0
+    n_sub = ny * nx * k * k                                    # kept sub-grid
+    n_padded = (ny + stamp_npix - 1) * (nx + stamp_npix - 1)   # convolution output
+    return 8 * (n_sub + RENDER_FLOATS_PER_PADDED_PIXEL * n_padded)
+
+
 def render_scene(shape, xs, ys, fluxes_e, psf_os, oversample, wing=None,
                  floor_e=None):
     """Sum of PSF stamps (e-) for all stars on a float32 (ny, nx) grid."""
@@ -216,11 +238,14 @@ def star_saturated(satmask, x, y, radius=32):
     return bool(satmask[y_lo:y_hi, x_lo:x_hi].any())
 
 
-def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_noise=True):
+def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_noise=True,
+                           sky=None):
     """Apply sky+dark, per-frame saturation, Poisson + read noise, ADU conversion.
 
     ETC semantics (wcc_etc.simulation): read-noise variance scales with
-    n_reads; saturation is evaluated on the per-frame expectation.
+    n_reads; saturation is evaluated on the per-frame expectation. `sky`
+    [e-/s/pix, scalar or array broadcastable to the image] replaces the sky rate
+    of `sim` (the grating sky differs between the two halves).
     """
     n_reads = int(n_reads)
     if n_reads < 1:
@@ -230,9 +255,11 @@ def add_noise_and_digitize(image_sources_e, sim, exptime, n_reads, rng, add_nois
     read_noise = float(sensor.read_noise.value)
     adc_max = float(sensor.adc_max.to(u.ct).value)
     bias = float(sensor.bias_level.to(u.ct).value)
-    sky, dark = sky_and_dark_rates(sim)
+    sim_sky, dark = sky_and_dark_rates(sim)
+    if sky is None:
+        sky = sim_sky
 
-    image_clean = image_sources_e + np.float32((sky + dark) * exptime)
+    image_clean = image_sources_e + np.asarray((sky + dark) * exptime, dtype=np.float32)
 
     per_frame = image_clean / n_reads
     satmask = saturation_mask_from_image_e(sensor, per_frame)
