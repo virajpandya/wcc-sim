@@ -18,6 +18,7 @@ This module only fetches data. The Tractor catalog becomes WCC sources in
 a simulated frame with (:mod:`wcc_sim.deepfields.images`).
 """
 
+import gzip
 import io
 
 import numpy as np
@@ -68,6 +69,76 @@ def fetch_cutout(ra, dec, size_arcsec, band="r", layer="ls-dr10", pixscale=PIXEL
         return np.asarray(data, dtype=float), WCS(header, naxis=2)
 
 
+#: Legacy Surveys data release tree: the brick table, and each brick's list of contributing CCDs.
+LS_DATA_URL = "https://portal.nersc.gov/cfs/cosmo/data/legacysurvey/"
+BRICKS_URL = LS_DATA_URL + "dr9/survey-bricks.fits.gz"
+
+
+def imaging_region(ra, dec):
+    """``"north"`` (BASS g, r and MzLS z: DR9, which DR10 keeps) or ``"south"`` (DECam: DR10) at (ra, dec).
+
+    The split of the Legacy Surveys: north above Dec 32.375 in the north Galactic cap.
+    """
+    import astropy.units as u
+    from astropy.coordinates import SkyCoord
+
+    b = SkyCoord(ra * u.deg, dec * u.deg).galactic.b.deg
+    return "north" if (dec > 32.375 and b > 0) else "south"
+
+
+def brick_name(ra, dec, cache_dir=None):
+    """Name of the Legacy Surveys brick (0.25 deg on a side) that contains (ra, dec), e.g. ``"1893p622"``.
+
+    Reads the survey's brick table (13 MB, downloaded once).
+    """
+    path = _cache_dir(cache_dir) / "survey-bricks.fits"
+    if not path.exists():
+        r = get_with_retry(BRICKS_URL)
+        r.raise_for_status()
+        raw = gzip.decompress(r.content) if r.content[:2] == b"\x1f\x8b" else r.content
+        bricks = Table.read(io.BytesIO(raw), format="fits")
+        bricks.rename_columns(bricks.colnames, [c.lower() for c in bricks.colnames])
+        bricks["brickname", "ra1", "ra2", "dec1", "dec2"].write(path)
+    bricks = Table.read(path)
+    inside = ((bricks["ra1"] <= ra) & (ra < bricks["ra2"]) & (bricks["dec1"] <= dec) & (dec < bricks["dec2"]))
+    if not inside.any():
+        raise ValueError(f"no Legacy Surveys brick contains ({ra}, {dec})")
+    return str(bricks["brickname"][inside][0]).strip()
+
+
+def exposure_time(ra, dec, band, cache_dir=None):
+    """Total Legacy Surveys exposure [s] in `band` (g, r or z) at (ra, dec).
+
+    The sum of the exposure times of the CCD images of the brick's coadd
+    (``legacysurvey-<brick>-ccds.fits``) whose footprint contains the
+    position: the depth of the DESI image there, the counterpart of
+    :func:`wcc_sim.deepfields.hst.exposure_time`.
+    """
+    from astropy.wcs import WCS
+
+    region = imaging_region(ra, dec)
+    brick = brick_name(ra, dec, cache_dir=cache_dir)
+    release = "dr9" if region == "north" else "dr10"
+    path = _cache_dir(cache_dir) / f"ls_{release}_{region}_{brick}-ccds.fits"
+    if not path.exists():
+        r = get_with_retry(f"{LS_DATA_URL}{release}/{region}/coadd/{brick[:3]}/{brick}/legacysurvey-{brick}-ccds.fits")
+        r.raise_for_status()
+        path.write_bytes(r.content)
+    total = 0.0
+    for c in Table.read(path):
+        if str(c["filter"]).strip() != band:
+            continue
+        w = WCS(naxis=2)
+        w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        w.wcs.crval = [c["crval1"], c["crval2"]]
+        w.wcs.crpix = [c["crpix1"], c["crpix2"]]
+        w.wcs.cd = [[c["cd1_1"], c["cd1_2"]], [c["cd2_1"], c["cd2_2"]]]
+        x, y = w.world_to_pixel_values(ra, dec)
+        if -0.5 <= x < c["width"] - 0.5 and -0.5 <= y < c["height"] - 0.5:
+            total += float(c["exptime"])
+    return total
+
+
 # ---------------------------------------------------------------- Tractor catalog
 
 
@@ -116,14 +187,17 @@ def _tractor_viewer(release, ra, dec, radius_arcsec, timeout):
     return vstack(parts) if len(parts) > 1 else parts[0]
 
 
-def fetch_tractor(ra, dec, radius_arcsec, release="ls_dr10", source="auto", timeout=60.0, cache_dir=None):
+def fetch_tractor(ra, dec, radius_arcsec, release="ls_dr10", source="auto", timeout=60.0, retries=1,
+                  backoff_s=2.0, cache_dir=None):
     """Tractor rows within a box of half-width `radius_arcsec` around (ra, dec).
 
     `source` is ``"datalab"`` (NOIRLab Astro Data Lab TAP), ``"viewer"`` (the
     legacysurvey.org catalog service) or ``"auto"``: Data Lab, then the viewer
-    if it fails (with a warning). Each request has a client-side `timeout`
-    [s]; ``meta["source"]`` records which service answered.
+    if it fails (with a warning). Each attempt has a client-side `timeout` [s]
+    and is retried `retries` times after `backoff_s` seconds;
+    ``meta["source"]`` records which service answered.
     """
+    import time
     import warnings
 
     path = _cache_dir(cache_dir) / f"tractor_{release}_{ra:.5f}_{dec:+.5f}_{radius_arcsec:.1f}.ecsv"
@@ -135,16 +209,19 @@ def fetch_tractor(ra, dec, radius_arcsec, release="ls_dr10", source="auto", time
     fetchers = {"datalab": _tractor_datalab, "viewer": _tractor_viewer}
     errors = []
     for name in order[source]:
-        try:
-            result = fetchers[name](release, ra, dec, radius_arcsec, timeout)
-        except Exception as err:            # network, gateway, parsing: try the next service
-            errors.append(f"{name}: {type(err).__name__}: {str(err)[:150]}")
-            continue
-        if errors:
-            warnings.warn(f"Tractor catalog came from {name} after: " + "; ".join(errors), UserWarning)
-        result.meta["source"] = name
-        result.write(path, format="ascii.ecsv", overwrite=True)
-        return result
+        for attempt in range(1 + int(retries)):
+            try:
+                result = fetchers[name](release, ra, dec, radius_arcsec, timeout)
+            except Exception as err:        # network, gateway, parsing: retry, then the next service
+                errors.append(f"{name} (attempt {attempt + 1}): {type(err).__name__}: {str(err)[:150]}")
+                if attempt < int(retries):
+                    time.sleep(backoff_s)
+                continue
+            if errors:
+                warnings.warn(f"Tractor catalog came from {name} after: " + "; ".join(errors), UserWarning)
+            result.meta["source"] = name
+            result.write(path, format="ascii.ecsv", overwrite=True)
+            return result
     raise RuntimeError("could not fetch the Tractor catalog:\n  " + "\n  ".join(errors))
 
 
