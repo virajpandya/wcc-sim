@@ -33,13 +33,18 @@
   `render.render_peak_bytes()` for PSF convolution.
 - Validation of `max_memory_gb`; now raising `TypeError`/`ValueError` if not
   `None` or a positive finite number.
-- Deep fields from existing imaging: `scripts/hst_cutouts.py` (byte-range cutouts of
-  the CANDELS, UVCANDELS and GOODS HST mosaics, and `mask_to_sources` to clean an
-  image for `ImageComponent`), `scripts/legacysurvey_galaxy_mock.py` (Legacy Surveys
-  Tractor catalog and cutouts; each resolved Tractor source as a `SersicComponent` in
-  a mock WCC frame) and `scripts/galaxy_ancillary.py` (DESI spectra via SPARCL,
-  3D-HST redshifts, masses and SFRs). Tutorial notebook
-  `14_galaxy_field_hst_desi_wcc` uses them on a GOODS-North patch.
+- `wcc_sim.deepfields`: deep fields from existing imaging. `hst` cuts CANDELS,
+  UVCANDELS and GOODS HST mosaics by one HTTP byte-range read (no mosaic download),
+  gives the exposure of a band over a patch (CANDELS exposure map, else the typical
+  GOODS depth) and turns a cutout into an `ImageComponent` with the sky removed and
+  the noise away from sources masked; `desi` fetches DESI Legacy Imaging Surveys
+  cutouts and the Tractor catalog, turns Tractor galaxies into `SersicComponent`s,
+  and fetches DESI spectra (needs `sparclclient`); `images` puts HST, DESI and WCC
+  images in one unit (nanomaggies per arcsec^2) and makes colour and greyscale
+  pictures. Downloads are cached in `~/.cache/wcc_sim/deepfields`
+  (`WCC_SIM_DEEPFIELDS_CACHE`). `scripts/desi_galaxy_mock.py` simulates a frame of
+  Tractor galaxies; tutorial notebook `14_galaxy_field_hst_desi_wcc` uses it all on
+  a GOODS-North patch.
 
 ## 0.1.1 (2026-10-25)
 
