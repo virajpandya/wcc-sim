@@ -3,8 +3,8 @@
     from wcc_sim.deepfields import hst
     data, wcs, zp_ab, header = hst.fetch_candels_cutout(189.19, 62.20, 52.0, 35.0, "f606w", field="goods-n")
     data, wcs, zp_ab, header = hst.fetch_goods_cutout(189.19, 62.20, 52.0, 35.0, "f435w", field="goods-n")
+    data, wcs, zp_ab, header = hst.fetch_cutout(189.19, 62.20, 52.0, 35.0, "f435w", "goods-n")   # either survey
     t = hst.exposure_time("goods-n", "f606w", 189.19, 62.20, 52.0, 35.0)    # seconds, from the exposure map
-    comp = hst.image_component(data, wcs, zp_ab)                           # sky removed, noise masked
 
 The mosaics are 0.8-8 GB each, but a FITS image is one contiguous block of
 rows, so the rows a cutout needs are read with one HTTP byte-range request
@@ -13,8 +13,9 @@ small FITS file with a WCS (:func:`wcc_sim.deepfields.cache_dir`). Data are in
 e-/s; ``zp_ab`` converts a pixel value v to AB magnitude as
 ``zp_ab - 2.5 log10(v)``.
 
-**Which survey has which band.** The caller picks the survey and the band;
-the code picks the instrument and the archive:
+**Which survey has which band.** :func:`fetch_cutout` picks the survey for a
+field and band (:func:`survey_for`: CANDELS where it has the band, else GOODS);
+:func:`mosaic_url` picks the instrument and the archive:
 
 * CANDELS (:func:`fetch_candels_cutout`; MAST HLSP ``candels`` v1.0), fields
   ``cosmos``, ``uds``, ``egs``, ``goods-n``, ``goods-s``: ACS f606w f814w (30 mas)
@@ -35,6 +36,9 @@ request above that. The EGS mosaic is rotated against north
 (:func:`bounding_cutout_size`). A GOODS cutout must lie inside one 8192 x 8192
 tile. The 3D-HST catalog (:func:`fetch_3dhst`) adds redshifts, stellar masses
 and star formation rates for the GOODS fields.
+
+This module only fetches data; :mod:`wcc_sim.deepfields.from_image` turns a
+cutout into a WCC source.
 """
 
 import functools
@@ -383,55 +387,29 @@ def exposure_time(field, band, ra, dec, width_arcsec, height_arcsec, cache_dir=N
     raise ValueError(f"no exposure map or typical exposure for {band} in {field}")
 
 
-# ---------------------------------------------------------------- an HST image as a WCC source
+def survey_for(field, band):
+    """``"candels"`` or ``"goods"``: the survey :func:`fetch_cutout` reads a band of a field from.
 
-
-def mask_to_sources(data, nsigma=3.0, smooth_sigma_px=2.0, dilate_px=4, min_area_px=30):
-    """`data` with everything away from detected light set to zero.
-
-    ``ImageComponent`` clips negative pixels to zero, so the positive half of
-    the HST pixel noise would otherwise enter the mock as sky signal, frozen
-    in place (about as large as the noise of a 10 h WCC stack at these
-    scales). Connected regions of the smoothed image above `nsigma` times its
-    noise and at least `min_area_px` pixels large are kept, grown by
-    `dilate_px`, noise inside them included; the rest becomes zero. The size
-    cut matters: at 3 sigma about one island in 50 of that size is noise
-    (estimated from the islands of the negative image), against about one in
-    five at 2.5 sigma. The sky must be removed first (:func:`image_component`).
+    CANDELS (with UVCANDELS F435W in COSMOS and EGS) where it has the band, for
+    its exposure maps and newer reduction; the original GOODS mosaics for the
+    GOODS bands CANDELS lacks (F435W and F775W in GOODS-N and GOODS-S).
     """
-    from astropy.stats import sigma_clipped_stats
-    from scipy.ndimage import binary_dilation, gaussian_filter, label
-
-    data = np.asarray(data, dtype=float)
-    smooth = gaussian_filter(np.nan_to_num(data), smooth_sigma_px)
-    _, _, sigma = sigma_clipped_stats(smooth, sigma=3)
-    labels, n = label(smooth > nsigma * sigma)
-    if n == 0:
-        return np.zeros_like(data)
-    big = np.bincount(labels.ravel())[1:] >= min_area_px
-    keep = binary_dilation(np.isin(labels, np.where(big)[0] + 1), iterations=dilate_px)
-    return np.where(keep, data, 0.0)
+    field, band = str(field).lower(), str(band).lower()
+    if field in FIELDS and band in FIELDS[field]["bands"]:
+        return "candels"
+    if field in GOODS_FIELDS and band in GOODS_BANDS:
+        return "goods"
+    raise ValueError(f"no HST mosaic of {band} in {field}; CANDELS bands: {list_fields().get(field)}")
 
 
-def image_component(data, wcs, zp_ab, subtract_sky=True, mask=True, **kwargs):
-    """An HST cutout as a :class:`wcc_sim.ImageComponent`, ready for ``simulate_field``.
+def fetch_cutout(ra, dec, width_arcsec, height_arcsec, band, field, cache_dir=None, max_download_mb=2000.0):
+    """Cutout of one band of a field from whichever survey has it (:func:`survey_for`).
 
-    The sky is removed first (:func:`wcc_sim.deepfields.images.subtract_background`;
-    a sky left above zero, 0.2-0.4 of the pixel noise in GOODS-N F435W and
-    F814W, lets noise through the next step), then everything away from
-    detected light is set to zero (:func:`mask_to_sources`). `kwargs` go to
-    ``ImageComponent`` (``template``, ``ebv``).
+    Returns ``(data, wcs, zp_ab, header)`` in e-/s, like :func:`fetch_candels_cutout`.
     """
-    from wcc_sim import ImageComponent
-
-    from .images import subtract_background
-
-    data = np.asarray(data, dtype=float)
-    if subtract_sky:
-        data = subtract_background(data, _pixel_scale_arcsec(wcs))
-    if mask:
-        data = mask_to_sources(data)
-    return ImageComponent(data, wcs, zp_ab, **kwargs)
+    fetch = fetch_candels_cutout if survey_for(field, band) == "candels" else fetch_goods_cutout
+    return fetch(ra, dec, width_arcsec, height_arcsec, band, field=field, cache_dir=cache_dir,
+                 max_download_mb=max_download_mb)
 
 
 # ---------------------------------------------------------------- 3D-HST catalog

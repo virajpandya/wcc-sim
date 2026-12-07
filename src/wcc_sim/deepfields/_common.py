@@ -24,11 +24,11 @@ def cache_dir(cache_dir=None):
 
 
 def get_with_retry(url, headers=None, params=None, attempts=5, backoff_s=3.0, timeout=TIMEOUT_S):
-    """requests.get that retries connection errors, timeouts and HTTP 5xx.
+    """requests.get that retries connection errors, broken transfers, timeouts and HTTP 5xx.
 
-    The archives sometimes refuse new connections for a few seconds; without a
-    retry that ends a run at the first request. 4xx answers (a missing file)
-    are returned, not retried.
+    The archives sometimes refuse new connections for a few seconds or reset a
+    long transfer; without a retry that ends a run. 4xx answers (a missing
+    file) are returned, not retried.
     """
     import requests
 
@@ -36,7 +36,7 @@ def get_with_retry(url, headers=None, params=None, attempts=5, backoff_s=3.0, ti
         last = k == attempts - 1
         try:
             r = requests.get(url, headers=headers, params=params, timeout=timeout)
-        except (requests.ConnectionError, requests.Timeout):
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
             if last:
                 raise
         else:

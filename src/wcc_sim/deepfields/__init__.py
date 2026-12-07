@@ -1,33 +1,50 @@
-"""Deep fields from existing imaging: HST and DESI data of real fields as WCC sources and references.
+"""Deep fields for WCC from what real fields contain.
 
-A WCC deep field can be simulated from what a field really contains, instead
-of from smooth model galaxies: HST pixels go in as an
-:class:`wcc_sim.ImageComponent`, or the galaxies of a ground-based catalog as
-:class:`wcc_sim.SersicComponent` profiles. The same data serve as the
-references the simulated frame is compared with.
+A mock WCC deep field needs galaxies. This subpackage builds them from
+existing data of real fields, in one of two ways (routes), and fetches the
+data and the reference images to compare the result with.
 
-=====================  ===================================================================
-module                 content
-=====================  ===================================================================
-:mod:`.hst`            CANDELS, UVCANDELS and GOODS cutouts by byte-range reads, exposure
-                       times, an HST cutout as an ``ImageComponent``, the 3D-HST catalog
-:mod:`.desi`           DESI Legacy Imaging Surveys cutouts and Tractor catalog, Tractor
-                       galaxies as ``SersicComponent``\\ s, DESI spectra
-:mod:`.images`         one surface-brightness unit (nanomaggies/arcsec^2), binning and
-                       regridding, sky subtraction, colour and greyscale pictures
-=====================  ===================================================================
+**Routes: how the mock's sources are made**
 
-    from wcc_sim import simulate_field, empty_catalog
-    from wcc_sim.deepfields import hst
-    data, wcs, zp_ab, _ = hst.fetch_candels_cutout(ra, dec, 52.0, 35.0, "f606w", field="goods-n")
-    t = hst.exposure_time("goods-n", "f606w", ra, dec, 52.0, 35.0)
-    field = simulate_field(ra, dec, sensorfilter="zwo:r", exptime=t, extended_sources=[hst.image_component(
-        data, wcs, zp_ab)], catalog=empty_catalog(), shape=(2048, 3072))
+========================  ===============================================================
+module                    sources
+========================  ===============================================================
+:mod:`.from_image`        **Route 1, preferred.** The pixels of a real image (HST): sky
+                          removed, noise away from sources masked, reprojected into the
+                          WCC frame as an ``ImageComponent``. Keeps every real structure;
+                          limited to the input's resolution and depth.
+:mod:`.from_catalog`      **Route 2.** Each source of a catalog (DESI Tractor) drawn as a
+                          model profile (``SersicComponent``). Noise-free and editable;
+                          smooth profiles, catalog depth.
+========================  ===============================================================
+
+Still to come: GalSim profiles and HST source catalogs in route 2, and
+images of hydrodynamical simulations as a third route.
+
+**Data and pictures**
+
+========================  ===============================================================
+:mod:`.hst`               CANDELS, UVCANDELS and GOODS cutouts by byte-range reads,
+                          exposure times, the 3D-HST catalog
+:mod:`.desi`              DESI imaging (Legacy Surveys) cutouts, the Tractor catalog,
+                          DESI spectra
+:mod:`.images`            one surface-brightness unit (nanomaggies/arcsec^2) for HST,
+                          DESI and WCC; binning and regridding; colour and greyscale
+                          pictures
+========================  ===============================================================
+
+    from wcc_sim import detector_frame, empty_catalog, simulate_field
+    from wcc_sim.deepfields import from_image
+    frame = detector_frame("zwo:r", (189.19273, 62.19544), shape=(2048, 3072))
+    comp, t_hst = from_image.hst_component(frame, "goods-n")
+    field = simulate_field(*frame.pointing, sensorfilter="zwo:r", exptime=t_hst, shape=frame.shape,
+                           extended_sources=[comp], catalog=empty_catalog())
 
 Downloads are cached in ``~/.cache/wcc_sim/deepfields`` (:func:`cache_dir`;
 ``$WCC_SIM_DEEPFIELDS_CACHE`` or ``cache_dir=`` move it). Network access is
 needed on first use; regridding needs ``reproject`` (``pip install
 wcc-sim[galaxies]``) and DESI spectra ``sparclclient``.
+``scripts/deepfield_mock.py`` runs either route from the command line.
 """
 
 from ._common import cache_dir, match_catalog  # noqa: F401

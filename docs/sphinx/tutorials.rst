@@ -70,11 +70,11 @@ data. The rest each cover one topic.
        needs. See :doc:`user_guide/grating`.
    * - :doc:`notebooks/14_galaxy_field_hst_desi_wcc`
      - A real 3' x 3' deep field (GOODS-North, next to the Hubble Deep
-       Field North) in HST and in the Legacy Surveys, a WCC frame simulated
-       in g, r and i from the HST pixels via ``ImageComponent``, and the
-       DESI spectra, redshifts, masses and star formation rates of its
-       galaxies. Uses the helpers in ``scripts/`` and downloads survey data
-       on first run (DESI spectra need ``sparclclient``).
+       Field North) in HST and in the DESI imaging; a WCC frame simulated in
+       g, r and i from the HST pixels (route 1 of :mod:`wcc_sim.deepfields`)
+       with HST's exposure in each band; and the redshifts, masses, star
+       formation rates and DESI spectra of its galaxies. Downloads about
+       3 GB of survey data on first run (DESI spectra need ``sparclclient``).
 
 .. toctree::
    :maxdepth: 1

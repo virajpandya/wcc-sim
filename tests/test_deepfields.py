@@ -109,7 +109,7 @@ def test_exposure_time_routes_by_band(monkeypatch):
 
 
 def test_mask_to_sources_keeps_the_galaxy_only():
-    from wcc_sim.deepfields.hst import mask_to_sources
+    from wcc_sim.deepfields.from_image import mask_to_sources
 
     img, _ = _blob_field()
     clean = mask_to_sources(img)
@@ -121,7 +121,7 @@ def test_mask_to_sources_keeps_the_galaxy_only():
 def test_image_component_removes_the_sky():
     pytest.importorskip("photutils")
     from wcc_sim import ImageComponent
-    from wcc_sim.deepfields.hst import image_component, mask_to_sources
+    from wcc_sim.deepfields.from_image import image_component, mask_to_sources
 
     img, w = _blob_field(sky=0.05)                   # sky = 5 x the pixel noise
     comp = image_component(img, w, 26.5)
@@ -197,7 +197,7 @@ def _tractor_table():
 
 
 def test_ab_mag_in_band():
-    from wcc_sim.deepfields.desi import ab_mag_in_band
+    from wcc_sim.deepfields.from_catalog import ab_mag_in_band
 
     t = _tractor_table()
     assert ab_mag_in_band(t, "zwo:r")[0] == pytest.approx(22.5 - 2.5 * np.log10(8.0))
@@ -210,7 +210,7 @@ def test_ab_mag_in_band():
 
 def test_tractor_to_sersic():
     from wcc_sim import detector_frame
-    from wcc_sim.deepfields.desi import tractor_to_sersic
+    from wcc_sim.deepfields.from_catalog import tractor_to_sersic
 
     frame = detector_frame("zwo:r", (RA0, DEC0), shape=(256, 256))
     comps, truth = tractor_to_sersic(_tractor_table(), frame, "zwo:r")
@@ -248,3 +248,76 @@ def test_desi_cutout_is_cached(tmp_path, monkeypatch):
     data2, _ = desi.fetch_cutout(RA0, DEC0, 8 * 0.262, band="g", cache_dir=tmp_path)
     assert data.shape == (8, 8) and np.all(data2 == 1.0)
     assert len(calls) == 1 and calls[0]["size"] == 8 and calls[0]["bands"] == "g"
+
+
+def test_survey_for_and_fetch_cutout_dispatch(monkeypatch):
+    from wcc_sim.deepfields import hst
+
+    assert hst.survey_for("goods-n", "F606W") == "candels"
+    assert hst.survey_for("goods-n", "f435w") == "goods"          # CANDELS has no f435w in GOODS
+    assert hst.survey_for("cosmos", "f435w") == "candels"         # UVCANDELS
+    with pytest.raises(ValueError, match="no HST mosaic"):
+        hst.survey_for("uds", "f435w")
+    calls = []
+    monkeypatch.setattr(hst, "fetch_candels_cutout", lambda *a, **k: calls.append("candels"))
+    monkeypatch.setattr(hst, "fetch_goods_cutout", lambda *a, **k: calls.append("goods"))
+    hst.fetch_cutout(RA0, DEC0, 10, 10, "f435w", "goods-n")
+    hst.fetch_cutout(RA0, DEC0, 10, 10, "f814w", "goods-n")
+    assert calls == ["goods", "candels"]
+
+
+def test_frame_box_covers_a_rotated_frame():
+    from wcc_sim import detector_frame
+    from wcc_sim.deepfields.from_image import frame_box
+
+    frame = detector_frame("zwo:r", (RA0, DEC0), shape=(600, 1200))
+    w, h = 1200 * frame.plate_scale_mas / 1000, 600 * frame.plate_scale_mas / 1000
+    ra, dec, bw, bh = frame_box(frame, margin_arcsec=0.0)
+    assert (ra, dec) == pytest.approx((RA0, DEC0), abs=1e-6)
+    assert (bw, bh) == pytest.approx((w, h), rel=1e-3)
+    rotated = detector_frame("zwo:r", (RA0, DEC0), shape=(600, 1200), pa=90.0)
+    assert frame_box(rotated, margin_arcsec=0.0)[2:] == pytest.approx((h, w), rel=1e-3)
+    assert frame_box(frame, margin_arcsec=2.0)[2] == pytest.approx(w + 4.0, rel=1e-3)
+
+
+def test_hst_component_picks_band_and_exposure(monkeypatch):
+    pytest.importorskip("photutils")
+    from wcc_sim import ImageComponent, detector_frame
+    from wcc_sim.deepfields import from_image, hst
+
+    img, w = _blob_field()
+    seen = {}
+
+    def fake_cutout(ra, dec, width, height, band, field, cache_dir=None):
+        seen["band"] = band
+        return img, w, 26.0, None
+
+    monkeypatch.setattr(hst, "fetch_cutout", fake_cutout)
+    monkeypatch.setattr(hst, "exposure_time", lambda field, band, *a, **k: 1234.0)
+    frame = detector_frame("zwo:i", (RA0, DEC0), shape=(256, 256))
+    comp, t = from_image.hst_component(frame, "goods-n")
+    assert isinstance(comp, ImageComponent) and t == 1234.0 and seen["band"] == "f814w"
+    from_image.hst_component(frame, "goods-n", band="f850lp")
+    assert seen["band"] == "f850lp"
+    with pytest.raises(ValueError, match="no HST band"):
+        from_image.hst_component(detector_frame("qcmos:bb", (RA0, DEC0), shape=(64, 64)), "goods-n")
+
+
+def test_get_with_retry_retries_broken_transfers(monkeypatch):
+    import requests
+
+    from wcc_sim.deepfields import _common
+
+    outcomes = [requests.exceptions.ChunkedEncodingError("reset"), requests.ConnectionError("refused")]
+
+    class Ok:
+        status_code = 206
+
+    def fake_get(*a, **k):
+        if outcomes:
+            raise outcomes.pop(0)
+        return Ok()
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr(_common.time, "sleep", lambda s: None)
+    assert _common.get_with_retry("fake://x").status_code == 206
