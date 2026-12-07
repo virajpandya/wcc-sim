@@ -42,11 +42,12 @@
   modules fetch: `hst` CANDELS, UVCANDELS and GOODS cutouts by one HTTP byte-range
   read (no mosaic download; `fetch_cutout` picks the survey), exposure times and the
   3D-HST catalog; `desi` DESI imaging (Legacy Surveys) cutouts, its exposure time at
-  a position, the Tractor catalog and DESI spectra (needs `sparclclient`). `images` puts HST, DESI and WCC images in
-  one unit (nanomaggies per arcsec^2) and makes colour and greyscale pictures.
-  Downloads are cached in `~/.cache/wcc_sim/deepfields` (`WCC_SIM_DEEPFIELDS_CACHE`).
+  a position, the Tractor catalog and DESI spectra (needs `sparclclient`). `images`
+  puts HST, DESI and WCC images in one unit (nanomaggies per arcsec^2) and makes
+  colour and greyscale pictures. Downloads are cached in
+  `~/.cache/wcc_sim/deepfields` (`WCC_SIM_DEEPFIELDS_CACHE`).
   `scripts/deepfield_mock.py --route image|sersic` runs either route; tutorial
-  notebook `14_galaxy_field_hst_desi_wcc` uses route 1 on a GOODS-North patch.
+  notebook `14_galaxy_deep_fields` uses route 1 on a GOODS-North patch.
 
 ## 0.1.1 (2026-10-25)
 
